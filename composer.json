@@ -29,6 +29,7 @@
     },
     "require": {
         "php": "^8.2",
+        "brick/math": "^0.14.2 || ^1.0",
         "illuminate/contracts": "^12.0 || ^13.0",
         "illuminate/support": "^12.0 || ^13.0"
     },
@@ -43,7 +44,7 @@
     },
     "suggest": {
         "ext-intl": "Locale-aware currency formatting via formatTo().",
-        "ext-bcmath": "Exact arbitrary-precision arithmetic for multiplication and division."
+        "ext-bcmath": "Optional acceleration for exact arithmetic; results are identical without it."
     },
     "autoload": {
         "psr-4": {

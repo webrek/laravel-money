@@ -2,7 +2,14 @@
 
 namespace Webrek\Money;
 
+use Brick\Math\BigDecimal;
+use Brick\Math\BigInteger;
+use Brick\Math\BigNumber;
+use Brick\Math\BigRational;
+use Brick\Math\Exception\IntegerOverflowException;
+use Brick\Math\RoundingMode as DecimalRoundingMode;
 use JsonSerializable;
+use LogicException;
 use Stringable;
 use Webrek\Money\Contracts\ExchangeRateProvider;
 use Webrek\Money\Exceptions\CurrencyMismatchException;
@@ -112,7 +119,7 @@ final class Money implements JsonSerializable, Stringable
     {
         $scale = $this->currency->minorUnit;
         $sign = $this->minorAmount < 0 ? '-' : '';
-        $digits = (string) abs($this->minorAmount);
+        $digits = ltrim((string) $this->minorAmount, '-');
 
         if ($scale === 0) {
             return $sign . $digits;
@@ -144,19 +151,19 @@ final class Money implements JsonSerializable, Stringable
     {
         $this->assertSameCurrency($that);
 
-        return new self($this->minorAmount + $that->minorAmount, $this->currency);
+        return new self(self::toNative(BigInteger::of($this->minorAmount)->plus($that->minorAmount)), $this->currency);
     }
 
     public function minus(self $that): self
     {
         $this->assertSameCurrency($that);
 
-        return new self($this->minorAmount - $that->minorAmount, $this->currency);
+        return new self(self::toNative(BigInteger::of($this->minorAmount)->minus($that->minorAmount)), $this->currency);
     }
 
     public function times(int|float|string $multiplier, RoundingMode $rounding = RoundingMode::HALF_UP): self
     {
-        $product = self::mul((string) $this->minorAmount, self::normalize($multiplier));
+        $product = BigDecimal::of($this->minorAmount)->multipliedBy(self::normalize($multiplier));
 
         return new self(self::roundToInt($product, $rounding), $this->currency);
     }
@@ -169,7 +176,7 @@ final class Money implements JsonSerializable, Stringable
             throw new InvalidAmountException('Cannot divide money by zero.');
         }
 
-        $quotient = self::div((string) $this->minorAmount, $divisor);
+        $quotient = BigRational::of($this->minorAmount)->dividedBy($divisor);
 
         return new self(self::roundToInt($quotient, $rounding), $this->currency);
     }
@@ -179,7 +186,9 @@ final class Money implements JsonSerializable, Stringable
      */
     public function percentage(int|float|string $percent, RoundingMode $rounding = RoundingMode::HALF_UP): self
     {
-        return $this->times(self::div(self::normalize($percent), '100'), $rounding);
+        $amount = BigRational::of($this->minorAmount)->multipliedBy(self::normalize($percent))->dividedBy(100);
+
+        return new self(self::roundToInt($amount, $rounding), $this->currency);
     }
 
     /**
@@ -189,9 +198,9 @@ final class Money implements JsonSerializable, Stringable
     public function convertTo(Currency|string $to, int|float|string $rate, RoundingMode $rounding = RoundingMode::HALF_UP): self
     {
         $to = self::currency($to);
-        $targetMajor = self::mul($this->toDecimal(), self::normalize($rate));
+        $targetMajor = BigDecimal::of($this->toDecimal())->multipliedBy(self::normalize($rate));
 
-        return new self(self::scaleToInt($targetMajor, $to->minorUnit, $rounding), $to);
+        return new self(self::roundToInt($targetMajor->withPointMovedRight($to->minorUnit), $rounding), $to);
     }
 
     /**
@@ -206,12 +215,12 @@ final class Money implements JsonSerializable, Stringable
 
     public function abs(): self
     {
-        return new self(abs($this->minorAmount), $this->currency);
+        return new self(self::toNative(BigInteger::of($this->minorAmount)->abs()), $this->currency);
     }
 
     public function negated(): self
     {
-        return new self(-$this->minorAmount, $this->currency);
+        return new self(self::toNative(BigInteger::of($this->minorAmount)->negated()), $this->currency);
     }
 
     /**
@@ -226,9 +235,17 @@ final class Money implements JsonSerializable, Stringable
             throw new InvalidAmountException('Cannot allocate without at least one ratio.');
         }
 
-        $total = array_sum($ratios);
+        $total = BigInteger::zero();
 
-        if ($total <= 0) {
+        foreach ($ratios as $ratio) {
+            if ($ratio < 0) {
+                throw new InvalidAmountException('Allocation ratios must not be negative.');
+            }
+
+            $total = $total->plus($ratio);
+        }
+
+        if ($total->isZero()) {
             throw new InvalidAmountException('The sum of allocation ratios must be positive.');
         }
 
@@ -236,7 +253,7 @@ final class Money implements JsonSerializable, Stringable
         $shares = [];
 
         foreach ($ratios as $ratio) {
-            $share = intdiv($this->minorAmount * $ratio, $total);
+            $share = self::toNative(BigInteger::of($this->minorAmount)->multipliedBy($ratio)->quotient($total));
             $shares[] = $share;
             $remainder -= $share;
         }
@@ -311,7 +328,7 @@ final class Money implements JsonSerializable, Stringable
         $decimal = ltrim($decimal, '-');
 
         [$whole, $fraction] = array_pad(explode('.', $decimal), 2, '');
-        $whole = number_format((float) $whole, 0, '.', ',');
+        $whole = preg_replace('/\B(?=(\d{3})+(?!\d))/', ',', $whole);
 
         return $this->currency->code . ' ' . $sign . $whole . ($fraction !== '' ? '.' . $fraction : '');
     }
@@ -388,110 +405,41 @@ final class Money implements JsonSerializable, Stringable
         return ltrim($amount, '+');
     }
 
-    /**
-     * Shift the decimal point right by $scale places and round to an integer.
-     */
     private static function scaleToInt(string $decimal, int $scale, RoundingMode $rounding): int
     {
-        [$sign, $whole, $fraction] = self::parts($decimal);
-
-        $fraction = str_pad($fraction, $scale, '0');
-        $shifted = $whole . substr($fraction, 0, $scale);
-        $remainder = substr($fraction, $scale);
-
-        $value = ($sign . ($shifted === '' ? '0' : $shifted)) . ($remainder !== '' ? '.' . $remainder : '');
-
-        return self::roundToInt($value, $rounding);
+        return self::roundToInt(BigDecimal::of($decimal)->withPointMovedRight($scale), $rounding);
     }
 
-    /**
-     * Round a decimal string to an integer using the given mode.
-     */
-    private static function roundToInt(string $decimal, RoundingMode $rounding): int
+    private static function roundToInt(BigNumber $amount, RoundingMode $rounding): int
     {
-        [$sign, $whole, $fraction] = self::parts($decimal);
+        return self::toNative($amount->toScale(0, self::decimalRoundingMode($rounding)));
+    }
 
-        $base = (int) ($whole === '' ? '0' : $whole);
-        $fraction = rtrim($fraction, '0');
+    private static function toNative(BigNumber $amount): int
+    {
+        try {
+            return $amount->toInt();
+        } catch (IntegerOverflowException $e) {
+            throw new InvalidAmountException('The amount exceeds the supported integer range.', 0, $e);
+        }
+    }
 
-        if ($fraction === '') {
-            return $sign === '-' ? -$base : $base;
+    private static function decimalRoundingMode(RoundingMode $rounding): DecimalRoundingMode
+    {
+        // Brick 0.14 uses HALF_UP-style enum names; 1.x uses HalfUp.
+        $name = strtolower(str_replace('_', '', $rounding->name));
+
+        foreach (DecimalRoundingMode::cases() as $candidate) {
+            if (strtolower(str_replace('_', '', $candidate->name)) === $name) {
+                return $candidate;
+            }
         }
 
-        $negative = $sign === '-';
-        $increment = self::shouldRoundUp($fraction, $base, $negative, $rounding);
-        $magnitude = $base + ($increment ? 1 : 0);
-
-        return $negative ? -$magnitude : $magnitude;
-    }
-
-    private static function shouldRoundUp(string $fraction, int $base, bool $negative, RoundingMode $rounding): bool
-    {
-        $cmp = self::compareToHalf($fraction);
-
-        return match ($rounding) {
-            RoundingMode::UP => true,
-            RoundingMode::DOWN => false,
-            RoundingMode::CEILING => ! $negative,
-            RoundingMode::FLOOR => $negative,
-            RoundingMode::HALF_UP => $cmp >= 0,
-            RoundingMode::HALF_DOWN => $cmp > 0,
-            RoundingMode::HALF_EVEN => $cmp > 0 || ($cmp === 0 && $base % 2 === 1),
-        };
-    }
-
-    /**
-     * Compare the fractional part (digits after the point, no trailing zeros)
-     * against one half: -1 below, 0 exactly, 1 above.
-     */
-    private static function compareToHalf(string $fraction): int
-    {
-        $first = (int) $fraction[0];
-
-        if ($first < 5) {
-            return -1;
-        }
-
-        if ($first > 5) {
-            return 1;
-        }
-
-        return strlen($fraction) > 1 ? 1 : 0;
-    }
-
-    /**
-     * @return array{0: string, 1: string, 2: string} sign, whole digits, fraction digits
-     */
-    private static function parts(string $decimal): array
-    {
-        $sign = str_starts_with($decimal, '-') ? '-' : '';
-        $decimal = ltrim($decimal, '+-');
-
-        [$whole, $fraction] = array_pad(explode('.', $decimal, 2), 2, '');
-
-        return [$sign, ltrim($whole, '0'), $fraction];
+        throw new LogicException('Unsupported decimal rounding mode.');
     }
 
     private static function isZeroString(string $decimal): bool
     {
-        return preg_replace('/[^1-9]/', '', $decimal) === '';
-    }
-
-    private static function mul(string $a, string $b): string
-    {
-        if (function_exists('bcmul')) {
-            return bcmul($a, $b, 20);
-        }
-
-        return rtrim(rtrim(sprintf('%.20F', (float) $a * (float) $b), '0'), '.');
-    }
-
-    private static function div(string $a, string $b): string
-    {
-        if (function_exists('bcdiv')) {
-            return bcdiv($a, $b, 20);
-        }
-
-        return rtrim(rtrim(sprintf('%.20F', (float) $a / (float) $b), '0'), '.');
+        return BigDecimal::of($decimal)->isZero();
     }
 }

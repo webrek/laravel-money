@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.3', '8.4', '8.5']
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
         laravel: ['12.*', '13.*']
         include:
           - laravel: '12.*'
@@ -20,9 +20,9 @@ jobs:
           - laravel: '13.*'
             testbench: '11.*'
         exclude:
+          - php: '8.6'
+            laravel: '12.*'
           - php: '8.2'
-            laravel: '13.*'
-          - php: '8.3'
             laravel: '13.*'
 
     name: PHP ${{ matrix.php }} - Laravel ${{ matrix.laravel }}
@@ -45,6 +45,27 @@ jobs:
           composer update --prefer-stable --prefer-dist --no-interaction --no-progress
 
       - name: Run tests
+        run: vendor/bin/phpunit
+
+  exact-arithmetic:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        math: ['0.14.*', '1.*']
+    name: Exact arithmetic without BCMath - Brick ${{ matrix.math }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, :bcmath, :gmp
+          coverage: none
+      - name: Install supported decimal library
+        run: composer update --with "brick/math:${{ matrix.math }}" --prefer-stable --prefer-dist --no-interaction --no-progress
+      - name: Verify extension-free exact arithmetic
+        env:
+          MONEY_EXPECT_NO_BCMATH: '1'
         run: vendor/bin/phpunit
 
   mutation:
