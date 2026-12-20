@@ -254,9 +254,23 @@ json_encode($money);
 | PHP | 8.2+ |
 | Laravel | 12.x / 13.x |
 | ext-intl | optional, for `formatTo()` |
-| ext-bcmath | optional, for exact large-scale multiplication/division |
+| brick/math | 0.14.2+ (0.14.x) or 1.x, installed by Composer |
+| ext-bcmath | optional arithmetic acceleration; exact results also work without it |
 
 ## Testing
+
+Arithmetic uses exact decimal/rational values and checks the native integer range
+before constructing a result. Overflow now throws `InvalidAmountException`
+instead of clamping or producing a PHP type error. Decimal string inputs preserve
+all supplied digits; use strings for prices, rates and percentages when their
+decimal value must be exact. Float inputs remain accepted for compatibility but
+cannot recover precision already lost by the caller.
+
+Allocation ratios must be nonnegative with a positive total. Intermediate
+products and ratio sums may exceed the native integer range; only the final
+monetary amounts must fit. `toDecimal()` and `format()` preserve all minor units,
+including `PHP_INT_MIN`; `formatTo()` uses PHP's intl currency formatter and its
+floating-point display limitations, so use `toDecimal()` for authoritative exports.
 
 ```bash
 composer install

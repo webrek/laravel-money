@@ -4,6 +4,17 @@ All notable changes to `webrek/laravel-money` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Use Brick/Math for exact decimal and rational arithmetic with or without
+  BCMath; avoid truncating intermediate results before rounding.
+- Reject amounts outside the native integer range, preserve the minimum integer
+  in decimal formatting, and avoid overflow during proportional allocation.
+- Validate allocation ratios and retain exact digits in locale-independent output.
+- Cover both supported Brick/Math lines and runtimes without BCMath/GMP in CI.
+
 ## [1.3.0] - 2026-06-16
 
 ### Added
